@@ -183,6 +183,18 @@
 	height: 10px;
 	background: var(--muted-foreground);
 }
+@container (max-width: 290px) {
+	.service-usage .mc-top .sorter:not(.active) svg {
+		display: none;
+	}
+	.service-usage .mc {
+		padding-inline: 5px;
+		column-gap: 9px;
+	}
+	.service-usage .mc:not(.mc-top) {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
 @container (min-width: 345px) {
 	.service-usage .mc-top,
 	.service-usage .mc-pair:not(.mc-labels) {
