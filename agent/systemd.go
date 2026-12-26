@@ -181,7 +181,8 @@ func (sm *systemdManager) getServiceStats(conn *dbus.Conn, refresh bool) []*syst
 		sm.Lock()
 		defer sm.Unlock()
 		for _, service := range sm.serviceStatsMap {
-			services = append(services, service)
+			sample := *service
+			services = append(services, &sample)
 		}
 		sm.hasFreshStats = false
 		return services
@@ -204,9 +205,10 @@ func (sm *systemdManager) getServiceStats(conn *dbus.Conn, refresh bool) []*syst
 	// Track which units are currently present to remove stale entries
 	currentUnits := make(map[string]struct{}, len(units))
 
+	work := loadServiceWork()
 	for _, unit := range units {
 		currentUnits[unit.Name] = struct{}{}
-		service, err := sm.updateServiceStats(conn, unit)
+		service, err := sm.updateServiceStats(conn, unit, work[unit.Name])
 		if err != nil {
 			continue
 		}
@@ -254,7 +256,7 @@ func (sm *systemdManager) keepUnit(unit dbus.UnitStatus, activeEnterTimestamp fu
 }
 
 // updateServiceStats updates the statistics for a single systemd service.
-func (sm *systemdManager) updateServiceStats(conn *dbus.Conn, unit dbus.UnitStatus) (*systemd.Service, error) {
+func (sm *systemdManager) updateServiceStats(conn *dbus.Conn, unit dbus.UnitStatus, work systemd.Work) (*systemd.Service, error) {
 	sm.Lock()
 	defer sm.Unlock()
 
@@ -266,7 +268,11 @@ func (sm *systemdManager) updateServiceStats(conn *dbus.Conn, unit dbus.UnitStat
 		if err != nil {
 			return nil, err
 		}
-		return prop.Value.Value(), nil
+		value := prop.Value.Value()
+		if started, ok := value.(uint64); ok && started != math.MaxUint64 {
+			work.Since = int64(started / 1000)
+		}
+		return value, nil
 	})
 	if err != nil {
 		return nil, err
@@ -281,6 +287,10 @@ func (sm *systemdManager) updateServiceStats(conn *dbus.Conn, unit dbus.UnitStat
 		sm.serviceStatsMap[unit.Name] = service
 	}
 
+	if work.Title == "" {
+		work.Description = installedDescription(unit.Name, unit.Description, "/etc/systemd/system", "/usr/lib/systemd/system")
+	}
+	service.Work = &work
 	memPeak := service.MemPeak
 	if memPeakProp, err := conn.GetUnitTypePropertyContext(ctx, unit.Name, "Service", "MemoryPeak"); err == nil {
 		// If memPeak is MaxUint64 the api is saying it's not available

@@ -544,7 +544,43 @@ export interface SmartDeviceRecord extends RecordModel {
 	updated: string
 }
 
+export interface ServiceTask {
+	title: string
+	kind: string
+	source: string
+	project?: string
+	session?: string
+	state?: string
+	started?: number
+	at?: number
+	tokens?: number
+	detail?: string
+}
+
+export interface ServiceWork {
+	ioFrom?: number
+	ioUntil?: number
+	title?: string
+	description?: string
+	since?: number
+	kind?: string
+	project?: string
+	session?: string
+	purpose?: string
+	scope?: string
+	from?: number
+	until?: number
+	cpu?: number
+	ram?: number
+	gpu?: number
+	read?: number
+	write?: number
+	programs?: { name: string; cpu: number }[]
+	tasks?: ServiceTask[]
+}
+
 export interface SystemdRecord extends RecordModel {
+	work?: ServiceWork | null
 	system: string
 	name: string
 	state: ServiceStatus

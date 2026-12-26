@@ -166,7 +166,7 @@ export default memo(function SystemDetail({ id }: { id: string }) {
 
 				{hasContainersTable && <LazyContainersTable systemId={system.id} />}
 
-				{hasSystemd && <LazySystemdTable systemId={system.id} />}
+				{hasSystemd && <LazySystemdTable key={system.id} systemId={system.id} />}
 
 				{packageUpdates && <LazyPackageUpdatesTable systemId={system.id} counts={packageUpdates} />}
 
@@ -305,7 +305,7 @@ export default memo(function SystemDetail({ id }: { id: string }) {
 
 				{hasSystemd && (
 					<TabsContent value="services" forceMount className={activeTab === "services" ? "contents" : "hidden"}>
-						{mountedTabs.has("services") && <SystemdTable systemId={system.id} />}
+						{mountedTabs.has("services") && <SystemdTable key={system.id} systemId={system.id} />}
 					</TabsContent>
 				)}
 

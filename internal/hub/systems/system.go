@@ -420,6 +420,7 @@ func createSystemdStatsRecords(app core.App, data []*systemd.Service, systemId s
 		).Bind(dbx.Params{"system": systemId}).Execute()
 		return err
 	}
+	reports := serviceReports(app, systemId)
 	// shared params for all records
 	params := dbx.Params{
 		"system":  systemId,
@@ -434,7 +435,7 @@ func createSystemdStatsRecords(app core.App, data []*systemd.Service, systemId s
 			return fmt.Errorf("null systemd service at index %d", i)
 		}
 		suffix := fmt.Sprintf("%d", i)
-		valueStrings = append(valueStrings, fmt.Sprintf("({:id%[1]s}, {:system}, {:name%[1]s}, {:state%[1]s}, {:sub%[1]s}, {:cpu%[1]s}, {:cpuPeak%[1]s}, {:memory%[1]s}, {:memPeak%[1]s}, {:updated})", suffix))
+		valueStrings = append(valueStrings, fmt.Sprintf("({:id%[1]s}, {:system}, {:name%[1]s}, {:state%[1]s}, {:sub%[1]s}, {:cpu%[1]s}, {:cpuPeak%[1]s}, {:memory%[1]s}, {:memPeak%[1]s}, {:work%[1]s}, {:updated})", suffix))
 		params["id"+suffix] = MakeStableHashId(systemId, service.Name)
 		params["name"+suffix] = service.Name
 		params["state"+suffix] = service.State
@@ -443,9 +444,15 @@ func createSystemdStatsRecords(app core.App, data []*systemd.Service, systemId s
 		params["cpuPeak"+suffix] = service.CpuPeak
 		params["memory"+suffix] = service.Mem
 		params["memPeak"+suffix] = service.MemPeak
+		work, err := json.Marshal(reports.enrich(service))
+		if err != nil || len(work) > 65536 {
+			app.Logger().Warn("Invalid service work", "system", systemId, "service", service.Name)
+			work = []byte("null")
+		}
+		params["work"+suffix] = string(work)
 	}
 	queryString := fmt.Sprintf(
-		"INSERT INTO systemd_services (id, system, name, state, sub, cpu, cpuPeak, memory, memPeak, updated) VALUES %s ON CONFLICT(id) DO UPDATE SET name = excluded.name, state = excluded.state, sub = excluded.sub, cpu = excluded.cpu, cpuPeak = excluded.cpuPeak, memory = excluded.memory, memPeak = excluded.memPeak, updated = excluded.updated WHERE systemd_services.system = excluded.system",
+		"INSERT INTO systemd_services (id, system, name, state, sub, cpu, cpuPeak, memory, memPeak, work, updated) VALUES %s ON CONFLICT(id) DO UPDATE SET name = excluded.name, state = excluded.state, sub = excluded.sub, cpu = excluded.cpu, cpuPeak = excluded.cpuPeak, memory = excluded.memory, memPeak = excluded.memPeak, work = excluded.work, updated = excluded.updated WHERE systemd_services.system = excluded.system",
 		strings.Join(valueStrings, ","),
 	)
 	if _, err := app.DB().NewQuery(queryString).Bind(params).Execute(); err != nil {

@@ -1,21 +1,17 @@
 import { t } from "@lingui/core/macro"
 import { Trans } from "@lingui/react/macro"
 import {
-	type ColumnFiltersState,
-	flexRender,
 	getCoreRowModel,
 	getFilteredRowModel,
 	getPaginationRowModel,
 	getSortedRowModel,
-	type Row,
 	type SortingState,
 	type Table as TableType,
 	useReactTable,
-	type VisibilityState,
 } from "@tanstack/react-table"
 import { LoaderCircleIcon, MaximizeIcon, RefreshCwIcon } from "lucide-react"
 import { listenKeys } from "nanostores"
-import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from "react"
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react"
 import { getStatusColor, systemdTableCols } from "@/components/systemd-table/systemd-table-columns"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Card, CardHeader, CardTitle } from "@/components/ui/card"
@@ -24,7 +20,7 @@ import { Input } from "@/components/ui/input"
 import { LogsDisplay, LogsFullscreenDialog, LogsIconButton, LogsTimestampToggle } from "@/components/logs-display"
 import { getLogTimestampDecorations } from "@/lib/logs"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
-import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { ServiceOrder, serviceSearch, serviceTitle, UsageTable, WorkDetails } from "./service-usage"
 import { pb } from "@/lib/api"
 import { ServiceStatus, ServiceStatusLabels, type ServiceSubState, ServiceSubStateLabels } from "@/lib/enums"
 import { $allSystemsById } from "@/lib/stores"
@@ -52,82 +48,71 @@ async function getSystemdLogsHtml(systemId: string, serviceName: string): Promis
 }
 
 export default function SystemdTable({ systemId }: { systemId?: string }) {
-	const loadTime = Date.now()
 	const [data, setData] = useState<SystemdRecord[]>([])
 	const [sorting, setSorting] = useBrowserStorage<SortingState>(
 		`sort-sd-${systemId ? 1 : 0}`,
-		[{ id: systemId ? "name" : "system", desc: false }],
+		[{ id: "cpuPeak", desc: false }],
 		sessionStorage
 	)
-	const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([])
-	const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({})
+
+	const [failed, setFailed] = useState(false)
 	const [globalFilter, setGlobalFilter] = useState("")
 	const { pagination, onPaginationChange, resetPageIndex } = usePagination()
 
-	// clear old data when systemId changes
 	useEffect(() => {
 		resetPageIndex()
-		return setData([])
-	}, [systemId])
-
-	useEffect(() => {
-		const lastUpdated = data[0]?.updated ?? 0
-
-		function fetchData(systemId?: string) {
-			pb.collection<SystemdRecord>("systemd_services")
-				.getList(0, 2000, {
-					fields: "name,state,sub,cpu,cpuPeak,memory,memPeak,updated",
+		setData([])
+		setFailed(false)
+		let stopped = false
+		let nextUpdate = 0
+		let controller: AbortController | undefined
+		async function fetchData() {
+			if (controller || Date.now() < nextUpdate) return
+			controller = new AbortController()
+			const timer = setTimeout(() => controller?.abort(), 15000)
+			try {
+				const items = await pb.collection<SystemdRecord>("systemd_services").getFullList({
+					batch: 2000,
+					requestKey: null,
+					signal: controller.signal,
+					fields: "id,system,name,state,sub,cpu,cpuPeak,memory,memPeak,updated,work",
 					filter: systemId ? pb.filter("system={:system}", { system: systemId }) : undefined,
 				})
-				.then(
-					({ items }) =>
-						items.length &&
-						setData((curItems) => {
-							const lastUpdated = Math.max(items[0].updated, items.at(-1)?.updated ?? 0)
-							const systemdNames = new Set()
-							const newItems: SystemdRecord[] = []
-							for (const item of items) {
-								if (Math.abs(lastUpdated - item.updated) < 70_000) {
-									systemdNames.add(item.name)
-									newItems.push(item)
-								}
-							}
-							for (const item of curItems) {
-								if (!systemdNames.has(item.name) && lastUpdated - item.updated < 70_000) {
-									newItems.push(item)
-								}
-							}
-							return newItems
-						})
-				)
-		}
-
-		// initial load
-		fetchData(systemId)
-
-		// if no systemId, pull system containers after every system update
-		if (!systemId) {
-			return $allSystemsById.listen((_value, _oldValue, systemId) => {
-				// exclude initial load of systems
-				if (Date.now() - loadTime > 500) {
-					fetchData(systemId)
+				if (stopped) return
+				setData(items)
+				setFailed(false)
+				// The agent sends a fresh list every ten minutes. Older snapshots
+				// can be received at any point in that interval.
+				const now = Date.now()
+				const latest = items.reduce((at, row) => Math.max(at, row.updated), 0)
+				nextUpdate = Math.max(now + 30_000, Math.min(latest, now) + 600_000)
+			} catch (error) {
+				if (!stopped) {
+					console.error("Loading systemd services", error)
+					setFailed(true)
+					nextUpdate = Date.now() + 30_000
 				}
-			})
+			} finally {
+				clearTimeout(timer)
+				controller = undefined
+			}
 		}
 
-		// if systemId, fetch containers after the system is updated
-		return listenKeys($allSystemsById, [systemId], (_newSystems) => {
-			// don't fetch data if the last update is less than 9.5 minutes
-			if (lastUpdated > Date.now() - 9.5 * 60 * 1000) {
-				return
-			}
-			fetchData(systemId)
-		})
-	}, [systemId])
+		fetchData()
+		const unsubscribe = systemId
+			? listenKeys($allSystemsById, [systemId], fetchData)
+			: $allSystemsById.listen(fetchData)
+		return () => {
+			stopped = true
+			controller?.abort()
+			unsubscribe()
+		}
+	}, [systemId, resetPageIndex])
 
 	const table = useReactTable({
 		data,
-		// columns: systemdTableCols.filter((col) => (systemId ? col.id !== "system" : true)),
+		getRowId: (row) => row.id,
+		getColumnCanGlobalFilter: (column) => column.id === "name",
 		columns: systemdTableCols,
 		getCoreRowModel: getCoreRowModel(),
 		getSortedRowModel: getSortedRowModel(),
@@ -139,8 +124,7 @@ export default function SystemdTable({ systemId }: { systemId?: string }) {
 			setSorting(updater)
 			resetPageIndex()
 		},
-		onColumnFiltersChange: setColumnFilters,
-		onColumnVisibilityChange: setColumnVisibility,
+
 		defaultColumn: {
 			sortUndefined: "last",
 			size: 100,
@@ -148,8 +132,7 @@ export default function SystemdTable({ systemId }: { systemId?: string }) {
 		},
 		state: {
 			sorting,
-			columnFilters,
-			columnVisibility,
+
 			globalFilter,
 			pagination,
 		},
@@ -160,10 +143,7 @@ export default function SystemdTable({ systemId }: { systemId?: string }) {
 		globalFilterFn: (row, _columnId, filterValue) => {
 			const service = row.original
 			const systemName = $allSystemsById.get()[service.system]?.name ?? ""
-			const name = service.name ?? ""
-			const statusLabel = ServiceStatusLabels[service.state as ServiceStatus] ?? ""
-			const subState = service.sub ?? ""
-			const searchString = `${systemName} ${name} ${statusLabel} ${subState}`.toLowerCase()
+			const searchString = `${systemName.toLowerCase()} ${serviceSearch(service)}`
 
 			return (filterValue as string)
 				.toLowerCase()
@@ -172,8 +152,10 @@ export default function SystemdTable({ systemId }: { systemId?: string }) {
 		},
 	})
 
-	const rows = table.getRowModel().rows
-	const visibleColumns = table.getVisibleLeafColumns()
+	const pageCount = table.getPageCount()
+	useEffect(() => {
+		if (pagination.pageIndex >= Math.max(1, pageCount)) resetPageIndex()
+	}, [pagination.pageIndex, pageCount, resetPageIndex])
 
 	const statusTotals = useMemo(() => {
 		const totals = [0, 0, 0, 0, 0, 0]
@@ -183,7 +165,7 @@ export default function SystemdTable({ systemId }: { systemId?: string }) {
 		return totals
 	}, [data])
 
-	if (!data.length && !globalFilter) {
+	if (!data.length && !globalFilter && !failed) {
 		return null
 	}
 
@@ -203,78 +185,70 @@ export default function SystemdTable({ systemId }: { systemId?: string }) {
 							<Trans>Updated every 10 minutes.</Trans>
 						</div>
 					</div>
-					<Input
-						placeholder={t`Filter...`}
-						value={globalFilter}
-						onChange={(e) => table.setGlobalFilter(e.target.value)}
-						className="ms-auto px-4 w-full max-w-full md:w-64"
-					/>
+					<div className="flex items-center gap-2 min-w-0 ms-auto w-full md:w-auto">
+						<Input
+							type="search"
+							aria-label={t`Filter services`}
+							placeholder={t`Filter...`}
+							value={globalFilter}
+							onChange={(e) => table.setGlobalFilter(e.target.value)}
+							className="min-w-0 px-3 flex-1 md:w-52"
+						/>
+						<ServiceOrder table={table} />
+					</div>
 				</div>
 			</CardHeader>
 			<div className="rounded-md">
-				<AllSystemdTable table={table} rows={rows} colLength={visibleColumns.length} systemId={systemId} />
+				{failed && (
+					<Alert role="alert">
+						<Trans>Service update failed.</Trans>
+					</Alert>
+				)}
+				<AllSystemdTable key={systemId} table={table} systemId={systemId} />
 			</div>
 			<DataTablePagination table={table} showSelected={false} />
 		</Card>
 	)
 }
 
-const AllSystemdTable = memo(function AllSystemdTable({
-	table,
-	rows,
-	colLength,
-	systemId,
-}: {
-	table: TableType<SystemdRecord>
-	rows: Row<SystemdRecord>[]
-	colLength: number
-	systemId?: string
-}) {
+function AllSystemdTable({ table, systemId }: { table: TableType<SystemdRecord>; systemId?: string }) {
 	const activeService = useRef<SystemdRecord | null>(null)
 	const [sheetOpen, setSheetOpen] = useState(false)
 	const [sheetSession, setSheetSession] = useState(0)
-	const openSheet = (service: SystemdRecord) => {
+	const trigger = useRef<HTMLButtonElement | null>(null)
+	const openSheet = (service: SystemdRecord, button: HTMLButtonElement) => {
+		trigger.current = button
 		activeService.current = service
 		setSheetSession((session) => session + 1)
 		setSheetOpen(true)
 	}
 
 	return (
-		<div className="max-w-full relative overflow-auto border rounded-md">
-			<table className="text-sm w-full h-full text-nowrap">
-				<SystemdTableHead table={table} />
-				<TableBody>
-					{rows.length ? (
-						rows.map((row) => <SystemdTableRow key={row.id} row={row} openSheet={openSheet} />)
-					) : (
-						<TableRow>
-							<TableCell colSpan={colLength} className="h-37 text-center pointer-events-none">
-								<Trans>No results.</Trans>
-							</TableCell>
-						</TableRow>
-					)}
-				</TableBody>
-			</table>
+		<div className="max-w-full relative">
+			<UsageTable table={table} open={openSheet} />
 			<SystemdSheet
 				key={sheetSession}
 				sheetOpen={sheetOpen}
 				setSheetOpen={setSheetOpen}
 				activeService={activeService}
+				trigger={trigger}
 				systemId={systemId}
 			/>
 		</div>
 	)
-})
+}
 
 function SystemdSheet({
 	sheetOpen,
 	setSheetOpen,
 	activeService,
+	trigger,
 	systemId,
 }: {
 	sheetOpen: boolean
 	setSheetOpen: (open: boolean) => void
 	activeService: React.RefObject<SystemdRecord | null>
+	trigger: React.RefObject<HTMLButtonElement | null>
 	systemId?: string
 }) {
 	const service = activeService.current
@@ -451,8 +425,12 @@ function SystemdSheet({
 
 		for (const [index, status] of ServiceStatusLabels.entries()) {
 			if (details?.ActiveState?.toLowerCase() === status.toLowerCase()) {
-				service.state = index as ServiceStatus
-				break
+				return (
+					<div className="flex items-center gap-2">
+						<div className={cn("size-2 rounded-full", getStatusColor(index))} />
+						{stateText}
+					</div>
+				)
 			}
 		}
 
@@ -506,13 +484,20 @@ function SystemdSheet({
 				onRefresh={loadLogs}
 				isRefreshing={isLoadingLogs}
 			/>
-			<SheetContent className="w-full min-w-0 sm:max-w-220 p-6 overflow-y-auto">
-				<SheetHeader className="p-0">
-					<SheetTitle>
-						<Trans>Service Details</Trans>
-					</SheetTitle>
-					<SheetDescription className="sr-only">{service.name}</SheetDescription>
+			<SheetContent
+				onCloseAutoFocus={(e) => {
+					if (trigger.current?.isConnected) {
+						e.preventDefault()
+						trigger.current.focus({ preventScroll: true })
+					}
+				}}
+				className="w-full min-w-0 sm:max-w-220 p-4 sm:p-6 overflow-y-auto wrap-anywhere"
+			>
+				<SheetHeader className="p-0 pe-8">
+					<SheetTitle>{serviceTitle(service)}</SheetTitle>
+					<SheetDescription>{service.name}</SheetDescription>
 				</SheetHeader>
+				<WorkDetails service={service} />
 				<div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-6">
 					{canReadLogs && (
 						<div className="min-w-0">
@@ -724,49 +709,3 @@ function SystemdSheet({
 		</Sheet>
 	)
 }
-
-function SystemdTableHead({ table }: { table: TableType<SystemdRecord> }) {
-	return (
-		<TableHeader className="sticky top-0 z-50 w-full border-b-2">
-			{table.getHeaderGroups().map((headerGroup) => (
-				<tr key={headerGroup.id}>
-					{headerGroup.headers.map((header) => {
-						return (
-							<TableHead className="px-2" key={header.id}>
-								{header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
-							</TableHead>
-						)
-					})}
-				</tr>
-			))}
-		</TableHeader>
-	)
-}
-
-const SystemdTableRow = memo(function SystemdTableRow({
-	row,
-	openSheet,
-}: {
-	row: Row<SystemdRecord>
-	openSheet: (service: SystemdRecord) => void
-}) {
-	return (
-		<TableRow
-			data-state={row.getIsSelected() && "selected"}
-			className="cursor-pointer transition-opacity"
-			onClick={() => openSheet(row.original)}
-		>
-			{row.getVisibleCells().map((cell) => (
-				<TableCell
-					key={cell.id}
-					className="py-0"
-					style={{
-						height: 54,
-					}}
-				>
-					{flexRender(cell.column.columnDef.cell, cell.getContext())}
-				</TableCell>
-			))}
-		</TableRow>
-	)
-})

@@ -74,6 +74,7 @@ type Service struct {
 	MemPeak      uint64          `json:"mp" cbor:"4,keyasint"`
 	Sub          ServiceSubState `json:"ss" cbor:"5,keyasint"`
 	CpuPeak      float64         `json:"cp" cbor:"6,keyasint"`
+	Work         *Work           `json:"w,omitempty" cbor:"7,keyasint,omitempty"`
 	PrevCpuUsage uint64          `json:"-"`
 	PrevReadTime time.Time       `json:"-"`
 }
