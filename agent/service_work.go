@@ -49,13 +49,28 @@ func loadServiceWork() map[string]systemd.Work {
 
 // Transient units can have full command lines in Description. Only use
 // descriptions from installed units when populating the persistent list.
-func installedDescription(name, description string, directories ...string) string {
-	if filepath.Base(name) != name || name == description {
+func installedDescription(name, description string, fragmentPath func() string, directories ...string) string {
+	if filepath.Base(name) != name || name == description || description == "" {
 		return ""
 	}
 	for _, dir := range directories {
 		if info, err := os.Stat(filepath.Join(dir, name)); err == nil && info.Mode().IsRegular() {
 			return description
+		}
+	}
+	// An instantiated unit has its own description but shares a template.
+	// Check the fragment systemd actually loaded before trusting the text.
+	prefix, instance, ok := strings.Cut(name, "@")
+	if !ok || prefix == "" || instance == "" {
+		return ""
+	}
+	template := prefix + "@" + filepath.Ext(name)
+	fragment := fragmentPath()
+	for _, dir := range directories {
+		if fragment == filepath.Join(dir, template) {
+			if info, err := os.Stat(fragment); err == nil && info.Mode().IsRegular() {
+				return description
+			}
 		}
 	}
 	return ""

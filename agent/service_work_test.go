@@ -35,7 +35,24 @@ func TestServiceWorkInput(t *testing.T) {
 func TestServiceWorkDescription(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "index.service"), nil, 0600))
-	require.Equal(t, "Index files", installedDescription("index.service", "Index files", dir))
-	require.Empty(t, installedDescription("job-123.service", "launcher private arguments", dir))
-	require.Empty(t, installedDescription("../index.service", "Outside directory", dir))
+	unused := func() string { t.Fatal("unnecessary fragment lookup"); return "" }
+	require.Equal(t, "Index files", installedDescription("index.service", "Index files", unused, dir))
+	require.Empty(t, installedDescription("job-123.service", "launcher private arguments", unused, dir))
+	require.Empty(t, installedDescription("../index.service", "Outside directory", unused, dir))
+}
+
+func TestServiceWorkTemplate(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "index@.service")
+	name := "index@photos.service"
+	read := func(fragment string) string {
+		return installedDescription(name, "Index photos", func() string { return fragment }, dir)
+	}
+	require.Empty(t, read(path))
+	require.NoError(t, os.WriteFile(path, nil, 0600))
+	require.Equal(t, "Index photos", read(path))
+	require.Empty(t, read(""))
+	require.Empty(t, read("/run/systemd/transient/"+name))
+	require.Empty(t, read(filepath.Join(dir, "other@.service")))
+	require.Empty(t, read(filepath.Join(t.TempDir(), "index@.service")))
 }

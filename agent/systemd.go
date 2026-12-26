@@ -288,7 +288,17 @@ func (sm *systemdManager) updateServiceStats(conn *dbus.Conn, unit dbus.UnitStat
 	}
 
 	if work.Title == "" {
-		work.Description = installedDescription(unit.Name, unit.Description, "/etc/systemd/system", "/usr/lib/systemd/system")
+		work.Description = installedDescription(unit.Name, unit.Description, func() string {
+			lookup, cancel := context.WithTimeout(ctx, time.Second)
+			defer cancel()
+			prop, err := conn.GetUnitTypePropertyContext(lookup, unit.Name, "Unit", "FragmentPath")
+			if err != nil {
+				slog.Warn("Cannot identify service template", "unit", unit.Name, "err", err)
+				return ""
+			}
+			path, _ := prop.Value.Value().(string)
+			return path
+		}, "/etc/systemd/system", "/usr/lib/systemd/system")
 	}
 	service.Work = &work
 	memPeak := service.MemPeak
