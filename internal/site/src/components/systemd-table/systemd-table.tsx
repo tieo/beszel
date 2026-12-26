@@ -1,6 +1,7 @@
 import { t } from "@lingui/core/macro"
 import { Trans } from "@lingui/react/macro"
 import {
+	flexRender,
 	getCoreRowModel,
 	getFilteredRowModel,
 	getPaginationRowModel,
@@ -20,21 +21,23 @@ import { Input } from "@/components/ui/input"
 import { LogsDisplay, LogsFullscreenDialog, LogsIconButton, LogsTimestampToggle } from "@/components/logs-display"
 import { getLogTimestampDecorations } from "@/lib/logs"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
-import { ServiceOrder, serviceSearch, serviceTitle, UsageTable, WorkDetails } from "./service-usage"
+import { serviceSearch, serviceTitle, WorkDetails } from "./service-usage"
 import { pb } from "@/lib/api"
 import { ServiceStatus, ServiceStatusLabels, type ServiceSubState, ServiceSubStateLabels } from "@/lib/enums"
 import { $allSystemsById } from "@/lib/stores"
 import { cn, decimalString, formatBytes, useBrowserStorage } from "@/lib/utils"
 import type { SystemdRecord, SystemdServiceDetails } from "@/types"
 import { Separator } from "../ui/separator"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table"
 
 const syntaxTheme = "github-dark-dimmed"
 
-async function getSystemdLogsHtml(systemId: string, serviceName: string): Promise<string> {
+async function getSystemdLogsHtml(systemId: string, serviceName: string, signal: AbortSignal): Promise<string> {
 	const [{ highlighter }, { logs }] = await Promise.all([
 		import("@/lib/shiki"),
 		pb.send<{ logs: string }>("/api/beszel/systemd/logs", {
 			requestKey: null,
+			signal,
 			query: { system: systemId, service: serviceName },
 		}),
 	])
@@ -170,15 +173,21 @@ export default function SystemdTable({ systemId }: { systemId?: string }) {
 	}
 
 	return (
-		<Card className="@container w-full px-3 py-5 sm:py-6 sm:px-6">
+		<Card className="service-card @container w-full px-3 py-5 sm:py-6 sm:px-6">
 			<CardHeader className="p-0 mb-3 sm:mb-4">
 				<div className="grid md:flex gap-x-5 gap-y-3 w-full items-end">
 					<div className="px-2 sm:px-1">
 						<CardTitle className="mb-2">
 							<Trans>Systemd Services</Trans>
 						</CardTitle>
-						<div className="text-sm text-muted-foreground flex items-center flex-wrap">
-							<Trans>Total: {data.length}</Trans>
+						<div className="service-summary text-sm text-muted-foreground flex items-center flex-wrap">
+							{globalFilter ? (
+								<Trans>
+									Total: {table.getFilteredRowModel().rows.length} of {data.length}
+								</Trans>
+							) : (
+								<Trans>Total: {data.length}</Trans>
+							)}
 							<Separator orientation="vertical" className="h-4 mx-2 bg-primary/40" />
 							<Trans>Failed: {statusTotals[ServiceStatus.Failed]}</Trans>
 							<Separator orientation="vertical" className="h-4 mx-2 bg-primary/40" />
@@ -194,7 +203,6 @@ export default function SystemdTable({ systemId }: { systemId?: string }) {
 							onChange={(e) => table.setGlobalFilter(e.target.value)}
 							className="min-w-0 px-3 flex-1 md:w-52"
 						/>
-						<ServiceOrder table={table} />
 					</div>
 				</div>
 			</CardHeader>
@@ -225,13 +233,63 @@ function AllSystemdTable({ table, systemId }: { table: TableType<SystemdRecord>;
 
 	return (
 		<div className="max-w-full relative">
-			<UsageTable table={table} open={openSheet} />
+			<div className="service-table rounded-md border overflow-hidden">
+				<Table aria-label={t`Systemd Services`}>
+					<TableHeader>
+						{table.getHeaderGroups().map((group) => (
+							<TableRow key={group.id}>
+								{group.headers.map((header) => {
+									const sorted = header.column.getIsSorted()
+									const descending = (sorted === "desc") !== !!header.column.columnDef.invertSorting
+									return (
+										<TableHead
+											key={header.id}
+											scope="col"
+											aria-sort={sorted ? (descending ? "descending" : "ascending") : undefined}
+											className="px-2"
+										>
+											{flexRender(header.column.columnDef.header, header.getContext())}
+										</TableHead>
+									)
+								})}
+							</TableRow>
+						))}
+					</TableHeader>
+					<TableBody>
+						{table.getRowModel().rows.map((row) => (
+							<TableRow
+								key={row.id}
+								data-service={row.original.name}
+								className="cursor-pointer"
+								onClick={(e) => {
+									const button = e.currentTarget.querySelector<HTMLButtonElement>("[data-open]")
+									if (button) openSheet(row.original, button)
+								}}
+							>
+								{row.getVisibleCells().map((cell) => (
+									<TableCell key={cell.id} className="py-0">
+										{flexRender(cell.column.columnDef.cell, cell.getContext())}
+									</TableCell>
+								))}
+							</TableRow>
+						))}
+						{!table.getRowModel().rows.length && (
+							<TableRow>
+								<TableCell colSpan={systemdTableCols.length}>
+									<div className="service-empty">{t`No results.`}</div>
+								</TableCell>
+							</TableRow>
+						)}
+					</TableBody>
+				</Table>
+			</div>
 			<SystemdSheet
 				key={sheetSession}
 				sheetOpen={sheetOpen}
 				setSheetOpen={setSheetOpen}
 				activeService={activeService}
 				trigger={trigger}
+				filter={table.getState().globalFilter || ""}
 				systemId={systemId}
 			/>
 		</div>
@@ -243,12 +301,14 @@ function SystemdSheet({
 	setSheetOpen,
 	activeService,
 	trigger,
+	filter,
 	systemId,
 }: {
 	sheetOpen: boolean
 	setSheetOpen: (open: boolean) => void
 	activeService: React.RefObject<SystemdRecord | null>
 	trigger: React.RefObject<HTMLButtonElement | null>
+	filter: string
 	systemId?: string
 }) {
 	const service = activeService.current
@@ -262,7 +322,7 @@ function SystemdSheet({
 	const [isLoadingLogs, setIsLoadingLogs] = useState(false)
 	const [logsFullscreenOpen, setLogsFullscreenOpen] = useState(false)
 	const logsContainerRef = useRef<HTMLDivElement>(null)
-	const logsRequestId = useRef(0)
+	const logsRequest = useRef<AbortController | null>(null)
 
 	const scrollLogsToBottom = () => {
 		if (logsContainerRef.current) {
@@ -278,10 +338,14 @@ function SystemdSheet({
 		setError(null)
 
 		let cancelled = false
+		const controller = new AbortController()
+		const timeout = setTimeout(() => controller.abort(), 15000)
 		setDetails(null)
 		setIsLoading(true)
 
 		pb.send<{ details: SystemdServiceDetails }>("/api/beszel/systemd/info", {
+			requestKey: null,
+			signal: controller.signal,
 			query: {
 				system: targetSystemId,
 				service: service.name,
@@ -298,10 +362,12 @@ function SystemdSheet({
 			})
 			.catch((err) => {
 				if (cancelled) return
+				console.error("Loading systemd details", err)
 				setError(err?.message ?? "Failed to load service details")
 				setDetails(null)
 			})
 			.finally(() => {
+				clearTimeout(timeout)
 				if (!cancelled) {
 					setIsLoading(false)
 				}
@@ -309,26 +375,35 @@ function SystemdSheet({
 
 		return () => {
 			cancelled = true
+			clearTimeout(timeout)
+			controller.abort()
 		}
 	}, [sheetOpen, service, targetSystemId])
 
 	const loadLogs = async () => {
 		if (!service || !targetSystemId || !canReadLogs) return
 
-		const requestId = ++logsRequestId.current
+		logsRequest.current?.abort()
+		const controller = new AbortController()
+		logsRequest.current = controller
+		const timeout = setTimeout(() => controller.abort(), 15000)
 		setLogsStatus(logs ? "ready" : "loading")
 		setIsLoadingLogs(true)
 		try {
-			const logs = await getSystemdLogsHtml(targetSystemId, service.name)
-			if (requestId !== logsRequestId.current) return
+			const logs = await getSystemdLogsHtml(targetSystemId, service.name, controller.signal)
+			if (controller !== logsRequest.current) return
 			setLogs(logs)
 			setLogsStatus(logs ? "ready" : "empty")
 		} catch (err) {
-			if (requestId !== logsRequestId.current) return
+			if (controller !== logsRequest.current) return
 			console.error(err)
 			setLogsStatus("error")
 		} finally {
-			if (requestId === logsRequestId.current) setIsLoadingLogs(false)
+			clearTimeout(timeout)
+			if (controller === logsRequest.current) {
+				logsRequest.current = null
+				setIsLoadingLogs(false)
+			}
 		}
 	}
 
@@ -337,7 +412,8 @@ function SystemdSheet({
 			loadLogs()
 		}
 		return () => {
-			logsRequestId.current++
+			logsRequest.current?.abort()
+			logsRequest.current = null
 		}
 	}, [sheetOpen, service, targetSystemId, canReadLogs])
 
@@ -491,217 +567,232 @@ function SystemdSheet({
 						trigger.current.focus({ preventScroll: true })
 					}
 				}}
-				className="w-full min-w-0 sm:max-w-220 p-4 sm:p-6 overflow-y-auto wrap-anywhere"
+				className="w-full min-w-0 sm:max-w-220 gap-0 wrap-anywhere"
 			>
-				<SheetHeader className="p-0 pe-8">
+				<SheetHeader className="px-4 py-4 pe-14 border-b shrink-0">
 					<SheetTitle>{serviceTitle(service)}</SheetTitle>
-					<SheetDescription>{service.name}</SheetDescription>
+					<SheetDescription>
+						{[
+							service.work?.kind === "Account"
+								? service.work.project
+								: serviceTitle(service) !== service.name
+									? service.name + ".service"
+									: null,
+							$allSystemsById.get()[service.system]?.name,
+						]
+							.filter(Boolean)
+							.join(" · ")}
+					</SheetDescription>
 				</SheetHeader>
-				<WorkDetails service={service} />
-				<div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-6">
-					{canReadLogs && (
-						<div className="min-w-0">
-							<div className="flex items-center mb-3">
-								<h3 className="text-sm font-medium">
-									<Trans>Logs</Trans>
-								</h3>
-								<LogsTimestampToggle className="ms-auto" />
-								<LogsIconButton label={t`Refresh`} onClick={loadLogs} disabled={isLoadingLogs}>
-									<RefreshCwIcon
-										className={cn("size-4 transition-transform duration-300", isLoadingLogs && "animate-spin")}
-									/>
-								</LogsIconButton>
-								<LogsIconButton label={t`Fullscreen`} onClick={() => setLogsFullscreenOpen(true)} disabled={!logs}>
-									<MaximizeIcon className="size-4" />
-								</LogsIconButton>
-							</div>
-							{logs ? (
-								<LogsDisplay logsDisplay={logs} containerRef={logsContainerRef} />
-							) : logsStatus === "loading" ? (
-								<>
-									<div className="h-28" aria-busy="true">
-										<LogsDisplay logsDisplay="" containerRef={logsContainerRef} />
-									</div>
-									<output className="sr-only">
-										<Trans>Loading...</Trans>
+				<div className="overflow-y-auto overscroll-contain px-4 sm:px-6 pb-5 min-h-0" data-service-body="">
+					<WorkDetails service={service} filter={filter} />
+					<div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-6">
+						{canReadLogs && (
+							<div className="min-w-0">
+								<div className="flex items-center mb-3">
+									<h3 className="text-sm font-medium">
+										<Trans>Logs</Trans>
+									</h3>
+									<LogsTimestampToggle className="ms-auto" />
+									<LogsIconButton label={t`Refresh`} onClick={loadLogs} disabled={isLoadingLogs}>
+										<RefreshCwIcon
+											className={cn("size-4 transition-transform duration-300", isLoadingLogs && "animate-spin")}
+										/>
+									</LogsIconButton>
+									<LogsIconButton label={t`Fullscreen`} onClick={() => setLogsFullscreenOpen(true)} disabled={!logs}>
+										<MaximizeIcon className="size-4" />
+									</LogsIconButton>
+								</div>
+								{logs ? (
+									<LogsDisplay logsDisplay={logs} containerRef={logsContainerRef} />
+								) : logsStatus === "loading" ? (
+									<>
+										<div className="h-28" aria-busy="true">
+											<LogsDisplay logsDisplay="" containerRef={logsContainerRef} />
+										</div>
+										<output className="sr-only">
+											<Trans>Loading...</Trans>
+										</output>
+									</>
+								) : (
+									<output className="flex min-h-28 items-center justify-center rounded-md bg-muted/40 p-3 text-sm text-muted-foreground">
+										{logsStatus === "error" ? <Trans>Failed to load logs.</Trans> : <Trans>No logs found.</Trans>}
 									</output>
-								</>
-							) : (
-								<output className="flex min-h-28 items-center justify-center rounded-md bg-muted/40 p-3 text-sm text-muted-foreground">
-									{logsStatus === "error" ? <Trans>Failed to load logs.</Trans> : <Trans>No logs found.</Trans>}
-								</output>
-							)}
-							{logs && logsStatus === "error" && (
-								<output className="mt-2 block text-sm text-destructive">
-									<Trans>Failed to load logs.</Trans>
-								</output>
-							)}
-						</div>
-					)}
+								)}
+								{logs && logsStatus === "error" && (
+									<output className="mt-2 block text-sm text-destructive">
+										<Trans>Failed to load logs.</Trans>
+									</output>
+								)}
+							</div>
+						)}
 
-					{error && (
-						<Alert className="border-destructive/50 text-destructive dark:border-destructive/60 dark:text-destructive">
-							<AlertTitle>
-								<Trans>Error</Trans>
-							</AlertTitle>
-							<AlertDescription>{error}</AlertDescription>
-						</Alert>
-					)}
-					{isLoading && (
-						<div className="flex items-center gap-2 text-sm text-muted-foreground">
-							<LoaderCircleIcon className="size-4 animate-spin" />
-							<Trans>Loading...</Trans>
-						</div>
-					)}
+						{error && (
+							<Alert className="border-destructive/50 text-destructive dark:border-destructive/60 dark:text-destructive">
+								<AlertTitle>
+									<Trans>Error</Trans>
+								</AlertTitle>
+								<AlertDescription>{error}</AlertDescription>
+							</Alert>
+						)}
+						{isLoading && (
+							<div className="flex items-center gap-2 text-sm text-muted-foreground">
+								<LoaderCircleIcon className="size-4 animate-spin" />
+								<Trans>Loading...</Trans>
+							</div>
+						)}
 
-					<div>
-						<div className="border rounded-md">
-							<table className="w-full text-sm">
-								<tbody>
-									{renderRow("name", t`Name`, service.name, true)}
-									{renderRow("description", t`Description`, details?.Description, true)}
-									{renderRow("loadState", t`Load state`, details?.LoadState, true)}
-									{renderRow(
-										"bootState",
-										t`Boot state`,
-										<div className="flex items-center">
-											{details?.UnitFileState}
-											{details?.UnitFilePreset && (
-												<span className="text-muted-foreground ms-1.5">(preset: {details?.UnitFilePreset})</span>
-											)}
-										</div>,
-										true
-									)}
-									{renderRow("unitFile", t`Unit file`, details?.FragmentPath, true)}
-									{renderRow("active", t`Active state`, activeStateValue, true)}
-									{renderRow("status", t`Status`, statusTextValue, true)}
-									{renderRow(
-										"documentation",
-										t`Documentation`,
-										Array.isArray(details?.Documentation) && details.Documentation.length > 0
-											? details.Documentation.join(", ")
-											: undefined
-									)}
-								</tbody>
-							</table>
+						<div>
+							<div className="border rounded-md">
+								<table className="w-full text-sm">
+									<tbody>
+										{renderRow("name", t`Name`, service.name, true)}
+										{renderRow("description", t`Description`, details?.Description, true)}
+										{renderRow("loadState", t`Load state`, details?.LoadState, true)}
+										{renderRow(
+											"bootState",
+											t`Boot state`,
+											<div className="flex items-center">
+												{details?.UnitFileState}
+												{details?.UnitFilePreset && (
+													<span className="text-muted-foreground ms-1.5">(preset: {details?.UnitFilePreset})</span>
+												)}
+											</div>,
+											true
+										)}
+										{renderRow("unitFile", t`Unit file`, details?.FragmentPath, true)}
+										{renderRow("active", t`Active state`, activeStateValue, true)}
+										{renderRow("status", t`Status`, statusTextValue, true)}
+										{renderRow(
+											"documentation",
+											t`Documentation`,
+											Array.isArray(details?.Documentation) && details.Documentation.length > 0
+												? details.Documentation.join(", ")
+												: undefined
+										)}
+									</tbody>
+								</table>
+							</div>
 						</div>
-					</div>
 
-					<div>
-						<h3 className="text-sm font-medium mb-3">
-							<Trans>Runtime Metrics</Trans>
-						</h3>
-						<div className="border rounded-md">
-							<table className="w-full text-sm">
-								<tbody>
-									{renderRow("mainPid", t`Main PID`, mainPidValue, true)}
-									{renderRow("execMainPid", t`Exec main PID`, execMainPidValue)}
-									{renderRow("tasks", t`Tasks`, tasks, true)}
-									{renderRow("cpuTime", t`CPU time`, cpuTime)}
-									{renderRow("memory", t`Memory`, memoryCurrent, true)}
-									{renderRow("memoryPeak", capitalize(t`Memory Peak`), memoryPeak)}
-									{renderRow("memoryLimit", t`Memory limit`, memoryLimit)}
-									{renderRow("restarts", t`Restarts`, restartsValue, true)}
-								</tbody>
-							</table>
+						<div>
+							<h3 className="text-sm font-medium mb-3">
+								<Trans>Runtime Metrics</Trans>
+							</h3>
+							<div className="border rounded-md">
+								<table className="w-full text-sm">
+									<tbody>
+										{renderRow("mainPid", t`Main PID`, mainPidValue, true)}
+										{renderRow("execMainPid", t`Exec main PID`, execMainPidValue)}
+										{renderRow("tasks", t`Tasks`, tasks, true)}
+										{renderRow("cpuTime", t`CPU time`, cpuTime)}
+										{renderRow("memory", t`Memory`, memoryCurrent, true)}
+										{renderRow("memoryPeak", capitalize(t`Memory Peak`), memoryPeak)}
+										{renderRow("memoryLimit", t`Memory limit`, memoryLimit)}
+										{renderRow("restarts", t`Restarts`, restartsValue, true)}
+									</tbody>
+								</table>
+							</div>
 						</div>
-					</div>
 
-					<div className="hidden has-[tr]:block">
-						<h3 className="text-sm font-medium mb-3">
-							<Trans>Relationships</Trans>
-						</h3>
-						<div className="border rounded-md">
-							<table className="w-full text-sm">
-								<tbody>
-									{renderRow(
-										"wants",
-										t`Wants`,
-										Array.isArray(details?.Wants) && details.Wants.length > 0 ? details.Wants.join(", ") : undefined
-									)}
-									{renderRow(
-										"requires",
-										t`Requires`,
-										Array.isArray(details?.Requires) && details.Requires.length > 0
-											? details.Requires.join(", ")
-											: undefined
-									)}
-									{renderRow(
-										"requiredBy",
-										t`Required by`,
-										Array.isArray(details?.RequiredBy) && details.RequiredBy.length > 0
-											? details.RequiredBy.join(", ")
-											: undefined
-									)}
-									{renderRow(
-										"conflicts",
-										t`Conflicts`,
-										Array.isArray(details?.Conflicts) && details.Conflicts.length > 0
-											? details.Conflicts.join(", ")
-											: undefined
-									)}
-									{renderRow(
-										"before",
-										t`Before`,
-										Array.isArray(details?.Before) && details.Before.length > 0 ? details.Before.join(", ") : undefined
-									)}
-									{renderRow(
-										"after",
-										t`After`,
-										Array.isArray(details?.After) && details.After.length > 0 ? details.After.join(", ") : undefined
-									)}
-									{renderRow(
-										"triggers",
-										t`Triggers`,
-										Array.isArray(details?.Triggers) && details.Triggers.length > 0
-											? details.Triggers.join(", ")
-											: undefined
-									)}
-									{renderRow(
-										"triggeredBy",
-										t`Triggered by`,
-										Array.isArray(details?.TriggeredBy) && details.TriggeredBy.length > 0
-											? details.TriggeredBy.join(", ")
-											: undefined
-									)}
-								</tbody>
-							</table>
+						<div className="hidden has-[tr]:block">
+							<h3 className="text-sm font-medium mb-3">
+								<Trans>Relationships</Trans>
+							</h3>
+							<div className="border rounded-md">
+								<table className="w-full text-sm">
+									<tbody>
+										{renderRow(
+											"wants",
+											t`Wants`,
+											Array.isArray(details?.Wants) && details.Wants.length > 0 ? details.Wants.join(", ") : undefined
+										)}
+										{renderRow(
+											"requires",
+											t`Requires`,
+											Array.isArray(details?.Requires) && details.Requires.length > 0
+												? details.Requires.join(", ")
+												: undefined
+										)}
+										{renderRow(
+											"requiredBy",
+											t`Required by`,
+											Array.isArray(details?.RequiredBy) && details.RequiredBy.length > 0
+												? details.RequiredBy.join(", ")
+												: undefined
+										)}
+										{renderRow(
+											"conflicts",
+											t`Conflicts`,
+											Array.isArray(details?.Conflicts) && details.Conflicts.length > 0
+												? details.Conflicts.join(", ")
+												: undefined
+										)}
+										{renderRow(
+											"before",
+											t`Before`,
+											Array.isArray(details?.Before) && details.Before.length > 0
+												? details.Before.join(", ")
+												: undefined
+										)}
+										{renderRow(
+											"after",
+											t`After`,
+											Array.isArray(details?.After) && details.After.length > 0 ? details.After.join(", ") : undefined
+										)}
+										{renderRow(
+											"triggers",
+											t`Triggers`,
+											Array.isArray(details?.Triggers) && details.Triggers.length > 0
+												? details.Triggers.join(", ")
+												: undefined
+										)}
+										{renderRow(
+											"triggeredBy",
+											t`Triggered by`,
+											Array.isArray(details?.TriggeredBy) && details.TriggeredBy.length > 0
+												? details.TriggeredBy.join(", ")
+												: undefined
+										)}
+									</tbody>
+								</table>
+							</div>
 						</div>
-					</div>
 
-					<div className="hidden has-[tr]:block">
-						<h3 className="text-sm font-medium mb-3">
-							<Trans>Lifecycle</Trans>
-						</h3>
-						<div className="border rounded-md">
-							<table className="w-full text-sm">
-								<tbody>
-									{renderRow("activeSince", t`Became active`, activeEnterTimestamp)}
-									{service.state !== ServiceStatus.Active &&
-										renderRow("lastActive", t`Exited active`, activeExitTimestamp)}
-									{renderRow("inactiveSince", t`Became inactive`, inactiveEnterTimestamp)}
-									{renderRow("execMainStart", t`Process started`, execMainStartTimestamp)}
-									{/* {renderRow("invocationId", t`Invocation ID`, details?.InvocationID)} */}
-									{/* {renderRow("freezerState", t`Freezer State`, details?.FreezerState)} */}
-								</tbody>
-							</table>
+						<div className="hidden has-[tr]:block">
+							<h3 className="text-sm font-medium mb-3">
+								<Trans>Lifecycle</Trans>
+							</h3>
+							<div className="border rounded-md">
+								<table className="w-full text-sm">
+									<tbody>
+										{renderRow("activeSince", t`Became active`, activeEnterTimestamp)}
+										{service.state !== ServiceStatus.Active &&
+											renderRow("lastActive", t`Exited active`, activeExitTimestamp)}
+										{renderRow("inactiveSince", t`Became inactive`, inactiveEnterTimestamp)}
+										{renderRow("execMainStart", t`Process started`, execMainStartTimestamp)}
+										{/* {renderRow("invocationId", t`Invocation ID`, details?.InvocationID)} */}
+										{/* {renderRow("freezerState", t`Freezer State`, details?.FreezerState)} */}
+									</tbody>
+								</table>
+							</div>
 						</div>
-					</div>
 
-					<div className="hidden has-[tr]:block">
-						<h3 className="text-sm font-medium mb-3">
-							<Trans>Capabilities</Trans>
-						</h3>
-						<div className="border rounded-md">
-							<table className="w-full text-sm">
-								<tbody>
-									{renderRow("canStart", t`Can start`, details?.CanStart ? t`Yes` : t`No`)}
-									{renderRow("canStop", t`Can stop`, details?.CanStop ? t`Yes` : t`No`)}
-									{renderRow("canReload", t`Can reload`, details?.CanReload ? t`Yes` : t`No`)}
-									{/* {renderRow("refuseManualStart", t`Refuse Manual Start`, details?.RefuseManualStart ? t`Yes` : t`No`)}
+						<div className="hidden has-[tr]:block">
+							<h3 className="text-sm font-medium mb-3">
+								<Trans>Capabilities</Trans>
+							</h3>
+							<div className="border rounded-md">
+								<table className="w-full text-sm">
+									<tbody>
+										{renderRow("canStart", t`Can start`, details?.CanStart ? t`Yes` : t`No`)}
+										{renderRow("canStop", t`Can stop`, details?.CanStop ? t`Yes` : t`No`)}
+										{renderRow("canReload", t`Can reload`, details?.CanReload ? t`Yes` : t`No`)}
+										{/* {renderRow("refuseManualStart", t`Refuse Manual Start`, details?.RefuseManualStart ? t`Yes` : t`No`)}
 									{renderRow("refuseManualStop", t`Refuse Manual Stop`, details?.RefuseManualStop ? t`Yes` : t`No`)} */}
-								</tbody>
-							</table>
+									</tbody>
+								</table>
+							</div>
 						</div>
 					</div>
 				</div>

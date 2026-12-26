@@ -1,6 +1,8 @@
 package hub
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/url"
 	"strings"
@@ -13,6 +15,7 @@ import (
 type PublicAppInfo struct {
 	BASE_PATH           string
 	HUB_VERSION         string
+	UI_REVISION         string `json:",omitzero"`
 	HUB_URL             string
 	OAUTH_DISABLE_POPUP bool `json:",omitzero"`
 	// AUTO_LOGIN is true when AUTO_LOGIN or TRUSTED_AUTH_HEADER is configured, so the
@@ -20,9 +23,17 @@ type PublicAppInfo struct {
 	AUTO_LOGIN bool `json:",omitzero"`
 }
 
+// Fork releases may share the same Beszel version. The entry document names
+// the hashed Vite bundles, including the graph of lazy imports.
+func uiRevision(html []byte) string {
+	sum := sha256.Sum256(html)
+	return hex.EncodeToString(sum[:12])
+}
+
 // modifyIndexHTML injects the public app information into the index.html content
 func modifyIndexHTML(hub *Hub, html []byte) string {
 	info := getPublicAppInfo(hub)
+	info.UI_REVISION = uiRevision(html)
 	content, err := json.Marshal(info)
 	if err != nil {
 		return string(html)

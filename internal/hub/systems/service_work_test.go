@@ -30,7 +30,13 @@ func TestServiceWorkSnapshot(t *testing.T) {
 	writeReport(time.Now())
 	var data []*systemd.Service
 	for i, host := range hosts {
-		wire, err := cbor.Marshal([]*systemd.Service{{Name: "build", Cpu: 2, Work: &systemd.Work{Description: "Build package", Requester: "build-request", Title: host.Id, Programs: []systemd.Program{{Name: "compiler", CPU: 42}}}}})
+		work := &systemd.Work{
+			Description: "Build package", Requester: "build-request", Title: host.Id,
+			Programs:       []systemd.Program{{Name: "compiler", CPU: 42}},
+			CPUUnavailable: true, ProcessesAt: 1800000000000,
+			Processes: []systemd.Process{{Name: "node", Count: 2, Groups: []systemd.ProcessGroup{{Title: "Build client", Count: 2}}}},
+		}
+		wire, err := cbor.Marshal([]*systemd.Service{{Name: "build", Work: work}})
 		require.NoError(t, err)
 		require.NoError(t, cbor.Unmarshal(wire, &data))
 		require.NoError(t, systems.CreateSystemdStatsRecords(hub, data, hosts[i].Id))
@@ -44,6 +50,9 @@ func TestServiceWorkSnapshot(t *testing.T) {
 	}
 	require.Equal(t, hosts[0].Id, read(hosts[0]).Title)
 	require.Len(t, read(hosts[0]).Tasks, 1)
+	require.True(t, read(hosts[0]).CPUUnavailable)
+	require.Equal(t, int64(1800000000000), read(hosts[0]).ProcessesAt)
+	require.Equal(t, 2, read(hosts[0]).Processes[0].Groups[0].Count)
 	require.Equal(t, "Build client", read(hosts[0]).Session)
 	require.Empty(t, read(hosts[1]).Session)
 	require.Empty(t, read(hosts[1]).Requester)
@@ -53,6 +62,8 @@ func TestServiceWorkSnapshot(t *testing.T) {
 	require.Equal(t, float64(42), read(hosts[1]).Programs[0].CPU)
 	require.NoError(t, systems.CreateSystemdStatsRecords(hub, []*systemd.Service{{Name: "build"}}, hosts[0].Id))
 	require.Empty(t, read(hosts[0]).Title)
+	require.Empty(t, read(hosts[0]).Processes)
+	require.False(t, read(hosts[0]).CPUUnavailable)
 	require.Empty(t, read(hosts[0]).Tasks)
 	require.Equal(t, hosts[1].Id, read(hosts[1]).Title)
 }

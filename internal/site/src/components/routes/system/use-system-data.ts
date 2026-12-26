@@ -3,8 +3,9 @@ import { getPagePath } from "@nanostores/router"
 import { subscribeKeys } from "nanostores"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useContainerChartConfigs } from "@/components/charts/hooks"
-import { pb, queueUserSettings } from "@/lib/api"
+import { $uiRevision, pb, queueUserSettings } from "@/lib/api"
 import { SystemStatus } from "@/lib/enums"
+import { servicesUpdateURL } from "@/lib/service-release"
 import {
 	$allSystemsById,
 	$allSystemsByName,
@@ -39,7 +40,8 @@ export function useSystemData(id: string) {
 	const [grid, _setGrid] = useState<boolean>(
 		() => $userSettings.get().grid ?? JSON.parse(localStorage.getItem("besz-grid") ?? "null") ?? true
 	)
-	const [displayMode, _setDisplayMode] = useState<"default" | "tabs">(
+	const [servicesLink, setServicesLink] = useState(() => new URLSearchParams(location.search).get("tab") === "services")
+	const [savedMode, _setDisplayMode] = useState<"default" | "tabs">(
 		() =>
 			$userSettings.get().displayMode ??
 			(JSON.parse(localStorage.getItem("besz-displayMode") || "null") as "default" | "tabs" | null) ??
@@ -67,13 +69,14 @@ export function useSystemData(id: string) {
 		queueUserSettings({ grid: v })
 	}, [])
 	const setDisplayMode = useCallback((v: "default" | "tabs") => {
+		setServicesLink(false)
 		_setDisplayMode(v)
 		localStorage.setItem("besz-displayMode", JSON.stringify(v))
 		$userSettings.setKey("displayMode", v)
 		queueUserSettings({ displayMode: v })
 	}, [])
-	const [activeTab, setActiveTabRaw] = useState("core")
-	const [mountedTabs, setMountedTabs] = useState(() => new Set<string>(["core"]))
+	const [selectedTab, setActiveTabRaw] = useState(servicesLink ? "services" : "core")
+	const [mountedTabs, setMountedTabs] = useState(() => new Set(["core", selectedTab]))
 	const tabsRef = useRef<string[]>(["core", "disk"])
 
 	function setActiveTab(tab: string) {
@@ -81,6 +84,22 @@ export function useSystemData(id: string) {
 		setMountedTabs((prev) => (prev.has(tab) ? prev : new Set([...prev, tab])))
 	}
 	const [system, setSystem] = useState({} as SystemRecord)
+	const displayMode = servicesLink && system.info?.sv ? "tabs" : savedMode
+	const activeTab = selectedTab === "services" && !system.info?.sv ? "core" : selectedTab
+
+	// A tab can outlive a deployment. Reuse normal collection responses so
+	// opening Services requires no extra version request or polling timer.
+	useEffect(() => {
+		const current = globalThis.BESZEL?.UI_REVISION
+		if (!current || displayMode !== "tabs" || activeTab !== "services" || system.id !== id) return
+		return $uiRevision.subscribe((revision) => {
+			const url = servicesUpdateURL(location.href, current, revision)
+			if (!url || document.querySelector('[role="dialog"]')) return
+			const filter = document.querySelector<HTMLInputElement>('[role="tabpanel"][data-state="active"] input[type="search"]')
+			if (filter && (filter.value || filter === document.activeElement)) return
+			location.replace(url)
+		})
+	}, [activeTab, displayMode, id, system.id])
 	const [systemStats, setSystemStats] = useState([] as SystemStatsRecord[])
 	const [containerData, setContainerData] = useState([] as ChartData["containerData"])
 	const persistChartTime = useRef(false)

@@ -1,5 +1,6 @@
 import { t } from "@lingui/core/macro"
 import PocketBase from "pocketbase"
+import { atom } from "nanostores"
 import { basePath } from "@/components/router"
 import { toast } from "@/components/ui/use-toast"
 import { dynamicActivate, getLocale } from "@/lib/i18n"
@@ -9,6 +10,7 @@ import { chartTimeData, debounce } from "./utils"
 
 /** PocketBase JS Client */
 export const pb = new PocketBase(basePath)
+export const $uiRevision = atom("")
 
 export const isAdmin = () => pb.authStore.record?.role === "admin"
 export const isReadOnlyUser = () => pb.authStore.record?.role === "readonly"
@@ -32,6 +34,10 @@ const verifyAuthDebounced = debounce(verifyAuth, 100)
 // expired JWT). The auth-refresh endpoint is excluded to avoid a loop, since
 // it returns 401 itself when the token is no longer valid.
 pb.afterSend = (response, data) => {
+	const revision = response.headers.get("X-Beszel-UI")
+	if (response.ok && revision) {
+		$uiRevision.set(revision)
+	}
 	if (
 		(response.status === 401 || response.status === 403) &&
 		pb.authStore.token &&

@@ -58,6 +58,15 @@ func TestIsAppRoute(t *testing.T) {
 	}
 }
 
+func TestUIRevision(t *testing.T) {
+	index := []byte(`<script>globalThis.BESZEL = "{info}"</script><script src="./assets/index-a.js"></script>`)
+	h := &Hub{appURL: "https://example.com/monitor"}
+	page := modifyIndexHTML(h, index)
+	assert.Contains(t, page, `"UI_REVISION":"`+uiRevision(index)+`"`)
+	assert.Contains(t, page, `src="/monitor/assets/index-a.js"`)
+	assert.NotEqual(t, uiRevision(index), uiRevision([]byte(`<script src="./assets/index-b.js"></script>`)))
+}
+
 func TestGetPublicAppInfoAutoLogin(t *testing.T) {
 	tests := []struct {
 		name          string

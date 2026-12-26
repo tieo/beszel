@@ -119,3 +119,26 @@ func TestServiceUpdateCPUPercent(t *testing.T) {
 		assert.Equal(t, 0.0, service.Cpu)
 	})
 }
+
+func TestCPUAvailability(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &systemd.Service{}
+		assert.False(t, s.UpdateCPUPercent(42))
+		assert.False(t, s.UpdateCPUPercent(42))
+		time.Sleep(time.Second)
+		assert.True(t, s.UpdateCPUPercent(42))
+		assert.Zero(t, s.Cpu)
+		time.Sleep(time.Second)
+		assert.True(t, s.UpdateCPUPercent(42+uint64(time.Second)*uint64(runtime.NumCPU())))
+		assert.Equal(t, 100.0, s.Cpu)
+		time.Sleep(time.Second)
+		assert.False(t, s.UpdateCPUPercent(3))
+		time.Sleep(time.Second)
+		assert.False(t, s.UpdateCPUPercent(^uint64(0)))
+		time.Sleep(time.Second)
+		assert.False(t, s.UpdateCPUPercent(88))
+		time.Sleep(time.Second)
+		assert.True(t, s.UpdateCPUPercent(88))
+		assert.Zero(t, s.Cpu)
+	})
+}

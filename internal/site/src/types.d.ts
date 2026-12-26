@@ -6,6 +6,7 @@ declare global {
 	var BESZEL: {
 		BASE_PATH: string
 		HUB_VERSION: string
+		UI_REVISION?: string
 		HUB_URL: string
 		OAUTH_DISABLE_POPUP: boolean
 		AUTO_LOGIN?: boolean
@@ -557,7 +558,17 @@ export interface ServiceTask {
 	detail?: string
 }
 
+export interface ServiceProcess {
+	name: string
+	count: number
+	groups?: { title: string; count: number }[]
+}
+
 export interface ServiceWork {
+	cpuUnavailable?: boolean
+	processesAt?: number
+	processes?: ServiceProcess[]
+	processesPartial?: boolean
 	ioFrom?: number
 	ioUntil?: number
 	title?: string

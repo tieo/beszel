@@ -16,8 +16,18 @@ import (
 
 // startServer sets up the production server for Beszel
 func (h *Hub) startServer(se *core.ServeEvent) error {
-	indexFile, _ := fs.ReadFile(site.DistDirFS, "index.html")
+	indexFile, err := fs.ReadFile(site.DistDirFS, "index.html")
+	if err != nil {
+		return err
+	}
 	html := modifyIndexHTML(h, indexFile)
+	revision := uiRevision(indexFile)
+	se.Router.BindFunc(func(e *core.RequestEvent) error {
+		if strings.HasPrefix(e.Request.URL.Path, "/api/collections/") {
+			e.Response.Header().Set("X-Beszel-UI", revision)
+		}
+		return e.Next()
+	})
 	basePath := getPublicAppInfo(h).BASE_PATH
 	// set up static asset serving
 	staticPaths := [2]string{"/static/", "/assets/"}
@@ -33,6 +43,7 @@ func (h *Hub) startServer(se *core.ServeEvent) error {
 				return serveStatic(e)
 			}
 		}
+		e.Response.Header().Set("Cache-Control", "no-cache")
 		if cspExists {
 			e.Response.Header().Del("X-Frame-Options")
 			e.Response.Header().Set("Content-Security-Policy", csp)

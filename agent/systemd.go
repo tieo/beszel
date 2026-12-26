@@ -300,7 +300,7 @@ func (sm *systemdManager) updateServiceStats(conn *dbus.Conn, unit dbus.UnitStat
 			return path
 		}, "/etc/systemd/system", "/usr/lib/systemd/system")
 	}
-	service.Work = &work
+	applyServiceWork(service, &work)
 	memPeak := service.MemPeak
 	if memPeakProp, err := conn.GetUnitTypePropertyContext(ctx, unit.Name, "Service", "MemoryPeak"); err == nil {
 		// If memPeak is MaxUint64 the api is saying it's not available
@@ -325,7 +325,7 @@ func (sm *systemdManager) updateServiceStats(conn *dbus.Conn, unit dbus.UnitStat
 		memPeak = memUsage
 	}
 
-	var cpuUsage uint64
+	cpuUsage := uint64(math.MaxUint64)
 	if cpuProp, err := conn.GetUnitTypePropertyContext(ctx, unit.Name, "Service", "CPUUsageNSec"); err == nil {
 		if v, ok := cpuProp.Value.Value().(uint64); ok {
 			cpuUsage = v
@@ -336,7 +336,7 @@ func (sm *systemdManager) updateServiceStats(conn *dbus.Conn, unit dbus.UnitStat
 	if memPeak > service.MemPeak {
 		service.MemPeak = memPeak
 	}
-	service.UpdateCPUPercent(cpuUsage)
+	work.CPUUnavailable = !service.UpdateCPUPercent(cpuUsage)
 
 	return service, nil
 }

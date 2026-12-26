@@ -79,37 +79,24 @@ type Service struct {
 	PrevReadTime time.Time       `json:"-"`
 }
 
-// UpdateCPUPercent calculates the CPU usage percentage for the service.
-func (s *Service) UpdateCPUPercent(cpuUsage uint64) {
+// UpdateCPUPercent reports whether two usable samples measured an interval.
+// An unavailable counter must never become the baseline of the next reading.
+func (s *Service) UpdateCPUPercent(cpuUsage uint64) bool {
 	now := time.Now()
-
-	if s.PrevReadTime.IsZero() || cpuUsage < s.PrevCpuUsage {
-		s.Cpu = 0
-		s.PrevCpuUsage = cpuUsage
-		s.PrevReadTime = now
-		return
+	previous, before := s.PrevCpuUsage, s.PrevReadTime
+	s.Cpu = 0
+	if cpuUsage == math.MaxUint64 {
+		s.PrevReadTime = time.Time{}
+		return false
 	}
-
-	duration := now.Sub(s.PrevReadTime).Nanoseconds()
-	if duration <= 0 {
-		s.PrevCpuUsage = cpuUsage
-		s.PrevReadTime = now
-		return
+	s.PrevCpuUsage, s.PrevReadTime = cpuUsage, now
+	if before.IsZero() || cpuUsage < previous || !now.After(before) {
+		return false
 	}
-
-	coreCount := int64(runtime.NumCPU())
-	duration *= coreCount
-
-	usageDelta := cpuUsage - s.PrevCpuUsage
-	cpuPercent := float64(usageDelta) / float64(duration)
-	s.Cpu = twoDecimals(cpuPercent * 100)
-
-	if s.Cpu > s.CpuPeak {
-		s.CpuPeak = s.Cpu
-	}
-
-	s.PrevCpuUsage = cpuUsage
-	s.PrevReadTime = now
+	capacity := float64(now.Sub(before)) * float64(runtime.NumCPU())
+	s.Cpu = twoDecimals(float64(cpuUsage-previous) / capacity * 100)
+	s.CpuPeak = max(s.CpuPeak, s.Cpu)
+	return true
 }
 
 func twoDecimals(value float64) float64 {

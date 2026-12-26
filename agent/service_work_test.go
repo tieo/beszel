@@ -6,8 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/henrygd/beszel/internal/entities/systemd"
 	"github.com/stretchr/testify/require"
 )
 
@@ -55,4 +57,22 @@ func TestServiceWorkTemplate(t *testing.T) {
 	require.Empty(t, read("/run/systemd/transient/"+name))
 	require.Empty(t, read(filepath.Join(dir, "other@.service")))
 	require.Empty(t, read(filepath.Join(t.TempDir(), "index@.service")))
+}
+
+func TestServiceWorkRestart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		now := time.Now().UnixMilli()
+		s := &systemd.Service{Work: &systemd.Work{Since: now - 1000}, CpuPeak: 50, PrevReadTime: time.Now()}
+		current := systemd.Work{Since: now - 100, ProcessesAt: now - 101, Processes: []systemd.Process{{Name: "worker", Count: 1}}}
+		applyServiceWork(s, &current)
+		if !s.PrevReadTime.IsZero() || s.CpuPeak != 0 || s.Work.Processes != nil || s.Work.ProcessesAt != 0 {
+			t.Fatal("previous service instance leaked into the next sample")
+		}
+		s.PrevReadTime = time.Now()
+		current = systemd.Work{Since: now - 100, ProcessesAt: now - 99, Processes: []systemd.Process{{Name: "worker", Count: 2}}}
+		applyServiceWork(s, &current)
+		if s.PrevReadTime.IsZero() || len(s.Work.Processes) != 1 || s.Work.Processes[0].Count != 2 {
+			t.Fatal("current service evidence missing")
+		}
+	})
 }

@@ -75,3 +75,16 @@ func installedDescription(name, description string, fragmentPath func() string, 
 	}
 	return ""
 }
+
+// A restarted unit can already have used more CPU than its previous instance.
+func applyServiceWork(service *systemd.Service, work *systemd.Work) {
+	if service.Work != nil && service.Work.Since != work.Since {
+		service.PrevReadTime = time.Time{}
+		service.CpuPeak = 0
+		service.MemPeak = 0
+	}
+	if work.ProcessesAt < work.Since || work.ProcessesAt <= 0 || !systemd.CurrentSnapshot(work.ProcessesAt, time.Now()) {
+		work.Processes, work.ProcessesAt, work.ProcessesPartial = nil, 0, false
+	}
+	service.Work = work
+}
