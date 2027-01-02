@@ -62,6 +62,8 @@ type Stats struct {
 	MemBytes          [4]uint64            `json:"mem,omitzero" cbor:"41,keyasint,omitzero"`  // [total, used, buff/cache, zfs arc] bytes
 	MaxMemBytes       uint64               `json:"memm,omitzero" cbor:"-"`                    // max used memory bytes
 	SwapBytes         [2]uint64            `json:"swap,omitzero" cbor:"42,keyasint,omitzero"` // [total, used] bytes
+	// Keys from 200 belong to this fork, clear of the keys upstream adds.
+	CpuCapacity *CpuCapacity `json:"cc,omitempty" cbor:"200,keyasint,omitempty"` // clock, heat throttling and share of potential
 }
 
 // ZfsPool holds per-pool ZFS metrics for a single collection interval.

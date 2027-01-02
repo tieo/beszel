@@ -95,7 +95,25 @@ export interface SystemInfo {
 	pu?: [number, number?]
 }
 
+/** A missing reading is unknown, never zero. */
+export interface CpuCapacity {
+	/** mean clock of busy cores (mhz) */
+	c?: number
+	/** highest clock the hardware allows (mhz) */
+	m?: number
+	/** share of wall time heat throttled (%) */
+	t?: number
+	/** work done as a share of the sustained all-core clock (%) */
+	p?: number
+	/** the same for performance cores */
+	pp?: number
+	/** the same for efficiency cores */
+	pe?: number
+}
+
 export interface SystemStats {
+	/** clock, heat throttling and share of potential */
+	cc?: CpuCapacity
 	/** cpu percent */
 	cpu: number
 	/** peak cpu */

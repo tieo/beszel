@@ -60,6 +60,7 @@ type Agent struct {
 	monitorManager            *MonitorManager                                       // Manages network monitors
 	storagePoolManager        *StoragePoolManager                                   // Manages storage pool and dataset data
 	packageUpdates            *packageUpdatesManager                                // Checks for pending package updates
+	cpuCapacity               *cpuCapacityMonitor                                   // Clock, heat throttling and share of potential (nil off Linux)
 	lastHubRequest            atomic.Int64                                          // Wall clock Unix nanoseconds of the last hub stats request
 }
 
@@ -85,6 +86,7 @@ func NewAgent(dataDir ...string) (agent *Agent, err error) {
 	}
 
 	agent.memCalc, _ = utils.GetEnv("MEM_CALC")
+	agent.cpuCapacity = newSystemCpuCapacityMonitor()
 
 	if useCgroup, exists := utils.GetEnv("USE_CGROUP"); exists {
 		agent.forceUseCgroup = useCgroup == "true"

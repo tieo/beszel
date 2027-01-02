@@ -23,6 +23,7 @@ import {
 	LazyZfsTable,
 	SystemdTable,
 } from "./system/lazy-tables"
+import { CpuClockChart, CpuPotentialChart } from "./system/charts/cpu-capacity-charts"
 import { LoadAverageChart } from "./system/charts/load-average-chart"
 import { ContainerIcon, CpuIcon, HardDriveIcon, NetworkIcon, PackageIcon, TerminalSquareIcon } from "lucide-react"
 import { GpuIcon } from "../ui/icons"
@@ -95,6 +96,8 @@ export default memo(function SystemDetail({ id }: { id: string }) {
 				{/* main charts */}
 				<div className="grid xl:grid-cols-2 gap-4">
 					<CpuChart {...coreProps} />
+					<CpuPotentialChart chartData={chartData} grid={grid} dataEmpty={dataEmpty} />
+					<CpuClockChart chartData={chartData} grid={grid} dataEmpty={dataEmpty} />
 
 					{hasContainers && (
 						<ContainerCpuChart
@@ -220,6 +223,8 @@ export default memo(function SystemDetail({ id }: { id: string }) {
 				<TabsContent value="core" forceMount className={activeTab === "core" ? "contents" : "hidden"}>
 					<div className="grid xl:grid-cols-2 gap-4">
 						<CpuChart {...coreProps} />
+						<CpuPotentialChart chartData={chartData} grid={grid} dataEmpty={dataEmpty} />
+						<CpuClockChart chartData={chartData} grid={grid} dataEmpty={dataEmpty} />
 						<LoadAverageChart chartData={chartData} grid={grid} dataEmpty={dataEmpty} />
 						<MemoryChart {...coreProps} />
 						<SwapChart chartData={chartData} grid={grid} dataEmpty={dataEmpty} systemStats={systemStats} />

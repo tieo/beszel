@@ -613,6 +613,8 @@ func AverageSystemStatsSlice(records []system.Stats) system.Stats {
 		}
 	}
 
+	sum.CpuCapacity = averageCpuCapacity(records)
+
 	// Average per-core usage
 	if len(cpuCoresSums) > 0 {
 		avg := make(system.Uint8Slice, len(cpuCoresSums))

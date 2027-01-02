@@ -192,6 +192,10 @@ func (a *Agent) getSystemStats(cacheTimeMs uint16) system.Stats {
 		}
 	}
 
+	if a.cpuCapacity != nil {
+		systemStats.CpuCapacity = a.cpuCapacity.update(cacheTimeMs)
+	}
+
 	// load average
 	if avgstat, err := load.Avg(); err == nil {
 		systemStats.LoadAvg[0] = utils.TwoDecimals(avgstat.Load1)
